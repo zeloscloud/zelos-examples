@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The full image's IEC 61850 station (src/goose.c, src/mms.c): IED ZELOS, LD FULL -> ZELOSFULL/LLN0.
+     ds_pdu: channels 1-8 Dbpos, trip latches 1-8, overcurrent EMCY count.
+     ds_dcdc: output V, output A, input A, temperature, 50 ms cycles.
+     Published as GOOSE and served over MMS, with one report control block each. -->
+<SCL xmlns="http://www.iec.ch/61850/2003/SCL" version="2007" revision="B" release="4">
+  <Header id="zelosfull" version="1" revision="0" toolID="hand-written" nameStructure="IEDName"/>
+  <Communication>
+    <SubNetwork name="bench" type="8-MMS">
+      <ConnectedAP iedName="ZELOS" apName="AP1">
+        <GSE ldInst="FULL" cbName="gcb_pdu">
+          <Address>
+            <P type="MAC-Address">01-0C-CD-01-00-01</P>
+            <P type="APPID">0001</P>
+            <P type="VLAN-PRIORITY">4</P>
+            <P type="VLAN-ID">000</P>
+          </Address>
+          <MinTime unit="s" multiplier="m">4</MinTime>
+          <MaxTime unit="s" multiplier="m">1000</MaxTime>
+        </GSE>
+        <GSE ldInst="FULL" cbName="gcb_dcdc">
+          <Address>
+            <P type="MAC-Address">01-0C-CD-01-00-02</P>
+            <P type="APPID">0002</P>
+            <P type="VLAN-PRIORITY">4</P>
+            <P type="VLAN-ID">000</P>
+          </Address>
+          <MinTime unit="s" multiplier="m">100</MinTime>
+          <MaxTime unit="s" multiplier="m">100</MaxTime>
+        </GSE>
+      </ConnectedAP>
+    </SubNetwork>
+  </Communication>
+  <IED name="ZELOS" manufacturer="Zelos" type="NUCLEO-H753ZI" configVersion="1">
+    <AccessPoint name="AP1">
+      <Server>
+        <Authentication/>
+        <LDevice inst="FULL">
+          <LN0 lnClass="LLN0" inst="" lnType="LLN0_T">
+          <DataSet name="ds_pdu">
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="1" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="2" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="3" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="4" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="5" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="6" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="7" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="8" doName="Pos" daName="stVal" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="1" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="2" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="3" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="4" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="5" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="6" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="7" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="PTRC" lnInst="8" doName="Tr" daName="general" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="Emcy" lnClass="GGIO" lnInst="1" doName="IntIn1" daName="stVal" fc="ST"/>
+          </DataSet>
+          <DataSet name="ds_dcdc">
+            <FCDA ldInst="FULL" prefix="Out" lnClass="MMDC" lnInst="1" doName="Vol" daName="mag.f" fc="MX"/>
+            <FCDA ldInst="FULL" prefix="Out" lnClass="MMDC" lnInst="1" doName="Amp" daName="mag.f" fc="MX"/>
+            <FCDA ldInst="FULL" prefix="In" lnClass="MMDC" lnInst="1" doName="Amp" daName="mag.f" fc="MX"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="STMP" lnInst="1" doName="Tmp" daName="mag.f" fc="MX"/>
+            <FCDA ldInst="FULL" prefix="Cyc" lnClass="GGIO" lnInst="1" doName="CntVal1" daName="actVal" fc="ST"/>
+          </DataSet>
+            <ReportControl name="brcb_pdu" datSet="ds_pdu" rptID="ZELOSFULL/LLN0$BR$brcb_pdu01" confRev="1" buffered="true" bufTime="0" intgPd="0">
+              <TrgOps dchg="true" qchg="true" gi="true"/>
+              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
+              <RptEnabled max="1"/>
+            </ReportControl>
+            <ReportControl name="urcb_dcdc" datSet="ds_dcdc" rptID="ZELOSFULL/LLN0$RP$urcb_dcdc01" confRev="1" buffered="false" bufTime="0" intgPd="0">
+              <TrgOps dchg="true" qchg="true" gi="true"/>
+              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
+              <RptEnabled max="1"/>
+            </ReportControl>
+            <GSEControl name="gcb_pdu" type="GOOSE" datSet="ds_pdu" appID="zelos-pdu" confRev="1"/>
+            <GSEControl name="gcb_dcdc" type="GOOSE" datSet="ds_dcdc" appID="zelos-dcdc" confRev="1"/>
+          </LN0>
+        </LDevice>
+      </Server>
+    </AccessPoint>
+  </IED>
+</SCL>

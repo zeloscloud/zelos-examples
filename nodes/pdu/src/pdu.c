@@ -48,6 +48,9 @@
 #if defined(CONFIG_ZELOS_GOOSE)
 #include <zelos/goose.h>
 #endif
+#if defined(CONFIG_ZELOS_MMS)
+#include <zelos/mms.h>
+#endif
 
 LOG_MODULE_REGISTER(pdu, LOG_LEVEL_INF);
 
@@ -127,10 +130,13 @@ static void tick(void)
 	}
 
 	OD_readInput8Bit.input1To8 = powered;
-	/* A change wakes the GOOSE publisher, where there is one. */
+	/* A change wakes the GOOSE publisher and the MMS server, where there is one. */
 	if (atomic_set(&status, powered | tripped << 8) != (powered | tripped << 8)) {
 #if defined(CONFIG_ZELOS_GOOSE)
 		zelos_goose_poke();
+#endif
+#if defined(CONFIG_ZELOS_MMS)
+		zelos_mms_poke();
 #endif
 	}
 

@@ -1,0 +1,3 @@
+name: mms
+append:
+  EXTRA_CONF_FILE: mms.conf

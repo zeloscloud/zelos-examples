@@ -1,0 +1,16 @@
+config ZELOS_MMS
+	bool "IEC 61850 MMS server"
+	depends on ZELOS_ETH && NET_TCP && NET_SOCKETS
+	select ZELOS_MMS_CORE
+	select ZELOS_REBOOT
+	help
+	  One logical device on TCP 102 from a const table: discovery,
+	  reads, data sets, buffered and unbuffered reports, two clients
+	  at once, from one thread. See include/zelos/mms.h.
+
+config ZELOS_MMS_CORE
+	bool "MMS server core"
+	help
+	  The protocol stack, services and report control blocks without
+	  sockets. ZELOS_MMS selects it; on its own it is only useful to
+	  unit tests.

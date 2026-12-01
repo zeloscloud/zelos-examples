@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [[package]]
@@ -510,6 +510,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/d2/4e1014173aa3c55e6a756e0e567290743a6ab33a288460374d7ef6bcd239/numpy-2.5.3-cp315-cp315t-win32.whl", hash = "sha256:f54660b0eb6b0b9f36e7fe1cdfdff472028dd0d14acd9b9b65098efbad059469", size = 6330292, upload-time = "2026-09-06T16:27:38.149Z" },
     { url = "https://files.pythonhosted.org/packages/6c/b0/ff5658a58199b7bcaad87bf260eef6713d9d42cca4e028f935b4fc5fbac6/numpy-2.5.3-cp315-cp315t-win_amd64.whl", hash = "sha256:1aad64d99730d013cfc6debafed22783b4fc5a7f4b8bc744d2d8cf7dcc880551", size = 12884918, upload-time = "2026-09-06T16:27:40.965Z" },
     { url = "https://files.pythonhosted.org/packages/fb/0b/b12a2df5d1b774bd9007a6fdff9381145b6223d37f11afc9c37ab0efd9a1/numpy-2.5.3-cp315-cp315t-win_arm64.whl", hash = "sha256:befa1ae5bd6030b3f512b43ff3fa5290bbed6b84411a44244b14adf835f5b89d", size = 10850807, upload-time = "2026-09-06T16:27:43.868Z" },
+]
+
+[[package]]
+name = "open61850"
+version = "0.9.15"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/a2/b84b15ccaadb5de83d78e79249ab0533b6474b2b9e2da41939ade52a4676/open61850-0.9.15.tar.gz", hash = "sha256:d838d46d92a913d718d5866d7648396fd3e8b45dcb35cae8dd87230342ed731a", size = 221580, upload-time = "2026-10-28T17:59:17.312Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/62/8d/ac2cc1901162f23dccf88157065a4d8e6c9cf6d3482a72f97ddb9b84174d/open61850-0.9.15-py3-none-any.whl", hash = "sha256:7cfe14953f810856f45a325178572a486a36892d517556fce0941e85cc4a987d", size = 172256, upload-time = "2026-10-28T17:59:12.129Z" },
 ]
 
 [[package]]
@@ -1047,6 +1056,7 @@ dependencies = [
     { name = "canopen" },
     { name = "cantools" },
     { name = "cryptography" },
+    { name = "open61850" },
     { name = "pytest" },
     { name = "python-can" },
     { name = "pyxcp" },
@@ -1062,6 +1072,7 @@ requires-dist = [
     { name = "canopen", specifier = "==2.4.1" },
     { name = "cantools", specifier = "==41.3.1" },
     { name = "cryptography", specifier = "==46.0.3" },
+    { name = "open61850", specifier = "==0.9.15" },
     { name = "pytest", specifier = "==9.1.1" },
     { name = "python-can", specifier = "==4.6.1" },
     { name = "pyxcp", specifier = "==0.29.19" },
