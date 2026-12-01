@@ -140,6 +140,29 @@ def test_a_third_tester_is_refused(host):
         assert c.closed()
 
 
+def test_a_tester_that_stops_reading_is_closed_within_a_second(host):
+    with Raw(host) as stalled, Raw(host) as other:
+        assert stalled.activate(0x0E80) == 0x10
+        assert other.activate(0x0E81) == 0x10
+        # More answers than its receive buffer and the entity's send window hold, none read.
+        stalled.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+        stalled.sock.settimeout(0.2)
+        try:
+            for _ in range(600):
+                stalled.send(doip.DIAGNOSTIC, struct.pack("!HH", 0x0E80, ECU) + b"\x22\xf1\x90")
+        except TimeoutError:
+            pass
+        # The entity waits on it 1 s at most, once; the other tester is answered again after.
+        worst, end = 0.0, time.monotonic() + frames.bound(3.0)
+        while time.monotonic() < end:
+            started = time.monotonic()
+            assert other.request(b"\x3e\x00", source=0x0E81) == b"\x7e\x00"
+            worst = max(worst, time.monotonic() - started)
+        assert worst < frames.bound(1.0) + 2 * SLACK_S, worst
+        # Its socket is the entity's to give again: one open, the other tester's.
+        assert doip.udp(host, ENTITY_STATUS)[0][3][2] == 1
+
+
 def test_initial_inactivity(host):
     with Raw(host) as a:
         started = time.monotonic()
