@@ -42,6 +42,8 @@ BURST_TOL_S = 0.002
 ROUTINE, SIMULATION, CONF_REV = 0x6185, 0x01, 0x03
 # Linux's, which Python's socket module does not export: a struct timespec per frame.
 SO_TIMESTAMPNS = 35
+# Linux's packet(7): join a multicast address on one interface, as a subscriber does.
+SOL_PACKET, PACKET_ADD_MEMBERSHIP, PACKET_MR_MULTICAST = 263, 1, 0
 
 
 def tlv(b: bytes, i: int) -> tuple[int, int, int]:
@@ -86,6 +88,10 @@ def goose_socket(iface: str) -> Iterator[socket.socket]:
         pytest.skip("capturing needs CAP_NET_RAW")
     with s:
         s.bind((iface, ETHERTYPE))
+        # A network card drops multicast nobody asked it for.
+        for dst in DST.values():
+            mreq = struct.pack("iHH8s", socket.if_nametoindex(iface), PACKET_MR_MULTICAST, len(dst), dst)
+            s.setsockopt(SOL_PACKET, PACKET_ADD_MEMBERSHIP, mreq)
         s.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)
         s.settimeout(1.0)
         yield s
@@ -171,6 +177,9 @@ def test_stimulated_change(pytestconfig):
                 read_until(s, got, lambda g, n=n, want=want: {p["appid"] for _, p in g[n:] if p["simulation"] == want} == set(CBS), 2.0)
         finally:
             with contextlib.suppress(Exception):
+                # Left on by a failure above: any other option only reads the knobs.
+                if knob(0x00)[:1] == b"\x01":
+                    knob(SIMULATION)
                 ecu.client.change_session(DEFAULT)
 
     old = pdu(rev - 1)[-1][1]

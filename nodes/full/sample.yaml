@@ -1,5 +1,5 @@
 sample:
-  name: Combined bench image (DC-DC + XCP + UDS + AUTOSAR + Ethernet + GOOSE, genset J1939, PDU CANopen)
+  name: Combined bench image (DC-DC + XCP + UDS + AUTOSAR + Ethernet + GOOSE + MMS, genset J1939, PDU CANopen)
 common:
   platform_allow: nucleo_h753zi
   integration_platforms:
@@ -12,3 +12,4 @@ tests:
       - autosar
       - ethernet
       - goose
+      - mms
