@@ -3,16 +3,19 @@
 
 What is tested, one visible behaviour per test: the model is the station file's
 (nodes/full/zelosfull.cid), a data object reads with its quality and time, the
-unbuffered block reports the DC-DC as it moves, and the buffered block replays
-a PDU change made while no client was connected.
+unbuffered block reports the DC-DC as it moves, the buffered block replays
+a PDU change made while no client was connected, and the block of whole data
+objects reports a change with its quality and time, by the clock the node is
+given over UDS.
 
-The last test switches a PDU channel over CANopen, so it takes the node from a
+The last two switch a PDU channel over CANopen, so they take the node from a
 bench's own CANopen manager, as testing/suites/canopen does. On Renode, from
 the repository root:
 
     just test-bench mms can-full/build/full.elf
 """
 
+import contextlib
 import dataclasses
 import queue
 import socket
@@ -27,6 +30,7 @@ from open61850.mms.report import TrgOps
 
 from zelos_testing.bench_plugin import eth_link
 from zelos_testing.frames import bound
+from zelos_testing.uds import DEFAULT, EXTENDED, UdsEcu
 
 ROOT = Path(__file__).resolve().parents[3]
 CID = ROOT / "nodes" / "full" / "zelosfull.cid"
@@ -36,6 +40,10 @@ PORT = 102
 LD = "ZELOSFULL"
 BRCB = ObjectName("LLN0$BR$brcb_pdu01", LD)
 URCB = ObjectName("LLN0$RP$urcb_dcdc01", LD)
+POS = ObjectName("LLN0$BR$brcb_pos01", LD)
+# The clock knob (include/zelos/mms.h): a TimeQuality octet, then UTC ms. Synchronized to the
+# millisecond, and the node's own: time since boot, not synchronized.
+ROUTINE, SYNCHRONIZED, NO_CLOCK = 0x6186, 0x0A, 0x3F
 # Reports on a change and on general interrogation, one asked for when enabling; no integrity
 # period. The same settings every time: changing them empties a buffered block.
 SETTINGS = rcb.RcbSettings(trg_ops=TrgOps(data_change=True, quality_change=True, general_interrogation=True), intg_pd_ms=0)
@@ -46,7 +54,7 @@ UP_S = 10.0
 # The PDU's CANopen node, and channel 2's bit in its outputs (0x6200).
 PDU_NODE = 0x20
 CHANNEL_2 = 0b0000_0010
-# ds_pdu's member for channel 2: XSWI2.Pos.stVal, a Dbpos.
+# ds_pdu's and ds_pos's member for channel 2: XSWI2.Pos.stVal, a Dbpos, and XSWI2.Pos.
 XSWI2 = 1
 DBPOS_OFF, DBPOS_ON = 0b01, 0b10
 
@@ -139,8 +147,9 @@ def test_model_is_the_station_file(reports):
     client = reports.client
     ln0 = station()
     for data_set in ln0.findall("scl:DataSet", SCL):
+        # A member without daName is the data object whole.
         want = [
-            item(f"{m.get('prefix')}{m.get('lnClass')}{m.get('lnInst')}", m.get("fc"), m.get("doName"), *m.get("daName").split("."))
+            item(f"{m.get('prefix')}{m.get('lnClass')}{m.get('lnInst')}", m.get("fc"), m.get("doName"), *(m.get("daName").split(".") if m.get("daName") else ()))
             for m in data_set.findall("scl:FCDA", SCL)
         ]
         assert client.get_data_set_members(item("LLN0", data_set.get("name"))) == want
@@ -212,3 +221,36 @@ def test_buffered_block_replays_a_change_made_while_away(host, pdu):
     finally:
         rcb.disable(second.client, BRCB)
         second.client.close()
+
+
+def test_data_objects_report_with_the_time_of_the_change(host, pdu, pytestconfig):
+    interface = pytestconfig.getoption("interface")
+    interface = "zelos-socketcan" if interface == "socketcan" else interface
+    with UdsEcu(interface, pytestconfig.getoption("channel"), timeout_s=bound(2.0)) as ecu:
+
+        def clock(quality: int, utc_ms: int) -> None:
+            ecu.client.start_routine(ROUTINE, bytes([quality]) + utc_ms.to_bytes(6, "big"))
+
+        reports = Reports(host)
+        try:
+            rcb.enable(reports.client, POS, dataclasses.replace(SETTINGS, purge_buf=True))
+            reports.until(is_gi)
+            # The host's clock, synchronized: the node counts on from it.
+            ecu.enter(EXTENDED)
+            before = time.time()
+            clock(SYNCHRONIZED, int(before * 1000))
+            pdu.raw = CHANNEL_2
+            on = reports.until(lambda r: any(e.reason.data_change for e in r.entries))[-1]
+            after = time.time()
+        finally:
+            with contextlib.suppress(Exception):
+                clock(NO_CLOCK, 0)
+                ecu.client.change_session(DEFAULT)
+            with contextlib.suppress(Exception):
+                rcb.disable(reports.client, POS)
+            reports.client.close()
+    # Channel 2's Pos alone: stVal, q (good) and t, when it switched.
+    (entry,) = on.entries
+    st_val, q, t = entry.value.members
+    assert (entry.index, dbpos(st_val), any(q.value)) == (XSWI2, DBPOS_ON, False)
+    assert t.quality == SYNCHRONIZED and before - 0.001 <= t.value.timestamp() <= after, t

@@ -2,7 +2,8 @@
 <!-- The full image's IEC 61850 station (src/goose.c, src/mms.c): IED ZELOS, LD FULL -> ZELOSFULL/LLN0.
      ds_pdu: channels 1-8 Dbpos, trip latches 1-8, overcurrent EMCY count.
      ds_dcdc: output V, output A, input A, temperature, 50 ms cycles.
-     Published as GOOSE and served over MMS, with one report control block each. -->
+     Published as GOOSE and served over MMS, with one report control block each.
+     ds_pos: channels 1-8 Pos as whole data objects (stVal, q, t), reported only. -->
 <SCL xmlns="http://www.iec.ch/61850/2003/SCL" version="2007" revision="B" release="4">
   <Header id="zelosfull" version="1" revision="0" toolID="hand-written" nameStructure="IEDName"/>
   <Communication>
@@ -63,12 +64,27 @@
             <FCDA ldInst="FULL" prefix="" lnClass="STMP" lnInst="1" doName="Tmp" daName="mag.f" fc="MX"/>
             <FCDA ldInst="FULL" prefix="Cyc" lnClass="GGIO" lnInst="1" doName="CntVal1" daName="actVal" fc="ST"/>
           </DataSet>
+          <DataSet name="ds_pos">
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="1" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="2" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="3" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="4" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="5" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="6" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="7" doName="Pos" fc="ST"/>
+            <FCDA ldInst="FULL" prefix="" lnClass="XSWI" lnInst="8" doName="Pos" fc="ST"/>
+          </DataSet>
             <ReportControl name="brcb_pdu" datSet="ds_pdu" rptID="ZELOSFULL/LLN0$BR$brcb_pdu01" confRev="1" buffered="true" bufTime="0" intgPd="0">
               <TrgOps dchg="true" qchg="true" gi="true"/>
               <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
               <RptEnabled max="1"/>
             </ReportControl>
             <ReportControl name="urcb_dcdc" datSet="ds_dcdc" rptID="ZELOSFULL/LLN0$RP$urcb_dcdc01" confRev="1" buffered="false" bufTime="0" intgPd="0">
+              <TrgOps dchg="true" qchg="true" gi="true"/>
+              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
+              <RptEnabled max="1"/>
+            </ReportControl>
+            <ReportControl name="brcb_pos" datSet="ds_pos" rptID="ZELOSFULL/LLN0$BR$brcb_pos01" confRev="1" buffered="true" bufTime="0" intgPd="0">
               <TrgOps dchg="true" qchg="true" gi="true"/>
               <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
               <RptEnabled max="1"/>

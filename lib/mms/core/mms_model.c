@@ -8,8 +8,6 @@
 
 #include <errno.h>
 
-/* TimeQuality: clock not synchronized, accuracy unspecified. */
-#define TIME_QUALITY 0x3F
 #define MSEC_PER_S 1000
 
 size_t mms_join(char *out, size_t cap, const char *a, char sep, const char *b)
@@ -170,6 +168,41 @@ int mms_data_set(const struct zelos_mms_model *model, const uint8_t *item, size_
 	return -1;
 }
 
+/* Are two leaves of one data object? */
+static bool same_object(const struct zelos_mms_model *model, size_t a, size_t b)
+{
+	const struct zelos_mms_leaf *x = &model->leaves[a];
+	const struct zelos_mms_leaf *y = &model->leaves[b];
+	const size_t object = strcspn(x->path, "$");
+
+	return strcmp(x->ln, y->ln) == 0 && strcmp(x->fc, y->fc) == 0 &&
+	       strcspn(y->path, "$") == object && memcmp(x->path, y->path, object) == 0;
+}
+
+uint8_t mms_member_end(const struct zelos_mms_model *model, const struct zelos_mms_data_set *ds,
+		       size_t m)
+{
+	uint8_t end = ds->members[m] + 1;
+
+	while (ds->objects && end < model->leaf_count && same_object(model, ds->members[m], end)) {
+		end++;
+	}
+	return end;
+}
+
+size_t mms_member_name(const struct zelos_mms_model *model, const struct zelos_mms_data_set *ds,
+		       size_t m, char *out)
+{
+	const struct zelos_mms_leaf *l = &model->leaves[ds->members[m]];
+	size_t n = mms_leaf_name(model, ds->members[m], out);
+
+	if (ds->objects) {
+		n = strlen(l->ln) + 1 + strlen(l->fc) + 1 + strcspn(l->path, "$");
+		out[n] = 0;
+	}
+	return n;
+}
+
 int mms_model_check(const struct zelos_mms_model *model)
 {
 	struct mms_iter a = {0};
@@ -199,8 +232,12 @@ int mms_model_check(const struct zelos_mms_model *model)
 			return -EINVAL;
 		}
 		for (size_t m = 0; m < ds->count; m++) {
-			if (ds->members[m] >= model->leaf_count ||
-			    model->leaves[ds->members[m]].type == ZELOS_MMS_TIME) {
+			const uint8_t leaf = ds->members[m];
+
+			/* A data attribute, no time; or a data object from its first leaf. */
+			if (leaf >= model->leaf_count ||
+			    (ds->objects ? leaf > 0 && same_object(model, leaf - 1, leaf)
+					 : model->leaves[leaf].type == ZELOS_MMS_TIME)) {
 				return -EINVAL;
 			}
 		}
@@ -268,45 +305,46 @@ int mms_lookup(const struct zelos_mms_core *mms, const uint8_t *item, size_t len
 	return MMS_NONE;
 }
 
-/* When a value of the leaf's data object last changed. */
-static int64_t stamp(const struct zelos_mms_core *mms, uint8_t leaf)
+/* A time leaf: when a value of its data object last changed, by the clock as it was then. */
+static void stamp(const struct zelos_mms_core *mms, struct mms_enc *e, uint8_t leaf,
+		  const struct zelos_mms_values *at)
 {
-	const struct zelos_mms_leaf *t = &mms->model->leaves[leaf];
-	const size_t object = strcspn(t->path, "$");
-	int64_t at = 0;
+	int64_t ms = 0;
+	uint8_t quality = mms->time_quality;
+	uint32_t s;
+	uint32_t frac;
 
 	for (size_t i = 0; i < mms->model->leaf_count; i++) {
-		const struct zelos_mms_leaf *l = &mms->model->leaves[i];
+		const uint8_t value = mms->model->leaves[i].value;
 
-		if (l->value < mms->model->value_count && strcmp(l->ln, t->ln) == 0 &&
-		    strcmp(l->fc, t->fc) == 0 && strcspn(l->path, "$") == object &&
-		    memcmp(l->path, t->path, object) == 0 && mms->changed[l->value] > at) {
-			at = mms->changed[l->value];
+		if (value < mms->model->value_count && same_object(mms->model, leaf, i) &&
+		    at->changed[value] > ms) {
+			ms = at->changed[value];
+			quality = at->quality[value];
 		}
 	}
-	return at;
+	s = (uint32_t)(ms / MSEC_PER_S);
+	/* The fraction of a second in 24 bits. */
+	frac = (uint32_t)(((uint64_t)(ms % MSEC_PER_S) << 24) / MSEC_PER_S);
+	mms_tlv(e, MMS_UTC_TIME,
+		(uint8_t[]){(uint8_t)(s >> 24), (uint8_t)(s >> 16), (uint8_t)(s >> 8), (uint8_t)s,
+			    (uint8_t)(frac >> 16), (uint8_t)(frac >> 8), (uint8_t)frac, quality},
+		8);
 }
 
-void mms_leaf_value(const struct zelos_mms_core *mms, struct mms_enc *e, uint8_t leaf)
+/* A model leaf's value as Data, from the values at. */
+static void leaf_value(const struct zelos_mms_core *mms, struct mms_enc *e, uint8_t leaf,
+		       const struct zelos_mms_values *at)
 {
 	const struct zelos_mms_leaf *l = &mms->model->leaves[leaf];
 	union zelos_mms_value v = {0};
 
 	if (l->type == ZELOS_MMS_TIME) {
-		const int64_t ms = stamp(mms, leaf);
-		const uint32_t s = (uint32_t)(ms / MSEC_PER_S);
-		/* The fraction of a second in 24 bits. */
-		const uint32_t frac = (uint32_t)(((uint64_t)(ms % MSEC_PER_S) << 24) / MSEC_PER_S);
-
-		mms_tlv(e, MMS_UTC_TIME,
-			(uint8_t[]){(uint8_t)(s >> 24), (uint8_t)(s >> 16), (uint8_t)(s >> 8),
-				    (uint8_t)s, (uint8_t)(frac >> 16), (uint8_t)(frac >> 8),
-				    (uint8_t)frac, TIME_QUALITY},
-			8);
+		stamp(mms, e, leaf, at);
 		return;
 	}
 	if (l->value != ZELOS_MMS_NO_VALUE) {
-		v = mms->last[l->value];
+		v = at->value[l->value];
 	}
 	mms_value(e, l->type, v);
 }
@@ -347,7 +385,7 @@ static void leaf_type(struct mms_enc *e, uint8_t type)
 }
 
 static void leaf(const struct zelos_mms_core *mms, struct mms_enc *e, const struct mms_object *at,
-		 bool type)
+		 bool type, const struct zelos_mms_values *values)
 {
 	if (at->leaf < 0) {
 		if (type) {
@@ -358,7 +396,7 @@ static void leaf(const struct zelos_mms_core *mms, struct mms_enc *e, const stru
 	} else if (type) {
 		leaf_type(e, mms->model->leaves[at->leaf].type);
 	} else {
-		mms_leaf_value(mms, e, (uint8_t)at->leaf);
+		leaf_value(mms, e, (uint8_t)at->leaf, values);
 	}
 }
 
@@ -391,8 +429,23 @@ static void close_structure(struct mms_enc *e, bool named, bool type)
 	}
 }
 
+void mms_member_value(const struct zelos_mms_core *mms, struct mms_enc *e,
+		      const struct zelos_mms_data_set *ds, size_t m,
+		      const struct zelos_mms_values *at)
+{
+	char name[ZELOS_MMS_NAME_MAX + 1];
+
+	if (ds->objects) {
+		const size_t n = mms_member_name(mms->model, ds, m, name);
+
+		(void)mms_object(mms, e, (const uint8_t *)name, n, false, at);
+	} else {
+		leaf_value(mms, e, ds->members[m], at);
+	}
+}
+
 int mms_object(const struct zelos_mms_core *mms, struct mms_enc *e, const uint8_t *item, size_t len,
-	       bool type)
+	       bool type, const struct zelos_mms_values *at)
 {
 	struct mms_iter it = {0};
 	char prev[ZELOS_MMS_NAME_MAX + 1];
@@ -417,7 +470,7 @@ int mms_object(const struct zelos_mms_core *mms, struct mms_enc *e, const uint8_
 			continue;
 		}
 		if (it.name[len] == 0) {
-			leaf(mms, e, &it.at, type);
+			leaf(mms, e, &it.at, type, at);
 			return MMS_LEAF;
 		}
 		if (!found) {
@@ -441,7 +494,7 @@ int mms_object(const struct zelos_mms_core *mms, struct mms_enc *e, const uint8_
 			mms_tlv(e, 0x80, name, n);
 			mms_begin(e, 0xA1);
 		}
-		leaf(mms, e, &it.at, type);
+		leaf(mms, e, &it.at, type, at);
 		if (type) {
 			mms_end(e);
 			mms_end(e);
