@@ -33,6 +33,8 @@
  * while DTC n below is failing; 0x00 passed.
  * Routine 0x6185, with lib/goose: GOOSE test knobs, extended, one option byte
  * (include/zelos/goose.h).
+ * Routine 0x6186, with lib/mms: the MMS server's clock, extended, seven option
+ * bytes (include/zelos/mms.h).
  * DTCs, from the model, each tested every 50 ms cycle (SAE J2012 generic
  * numbers, failure type 00):
  *   0 0x0A9400 P0A94 DC/DC converter performance: temperature above 70 degC
@@ -71,6 +73,7 @@
 #include <zelos/doip.h>
 #include <zelos/eth.h>
 #include <zelos/goose.h>
+#include <zelos/mms.h>
 #include <zelos/someip.h>
 #include <zelos/uds.h>
 
@@ -326,6 +329,10 @@ static const struct zelos_uds_routine routines[] = {
 	{0x0201, ZELOS_UDS_SESSION_EXTENDED, 2000, self_test},
 #if defined(CONFIG_ZELOS_GOOSE)
 	{ZELOS_GOOSE_ROUTINE, ZELOS_UDS_SESSION_EXTENDED, 0, zelos_goose_routine, 1},
+#endif
+#if defined(CONFIG_ZELOS_MMS)
+	{ZELOS_MMS_ROUTINE, ZELOS_UDS_SESSION_EXTENDED, 0, zelos_mms_routine,
+	 ZELOS_MMS_ROUTINE_OPTION},
 #endif
 };
 

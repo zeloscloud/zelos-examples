@@ -263,7 +263,7 @@ static void read_variables(struct zelos_mms_core *mms, int s, const struct mms_t
 			return;
 		}
 		for (size_t m = 0; m < model->data_sets[ds].count; m++) {
-			mms_leaf_value(mms, &e, model->data_sets[ds].members[m]);
+			mms_member_value(mms, &e, &model->data_sets[ds], m, &mms->last);
 		}
 	}
 	for (p = spec.v; spec.tag == 0xA0 && p < spec.v + spec.len;) {
@@ -279,7 +279,7 @@ static void read_variables(struct zelos_mms_core *mms, int s, const struct mms_t
 			/* Alternate access. */
 			failure(&e, MMS_ACCESS_UNSUPPORTED);
 		} else if (!object_item(mms, &name, &item) ||
-			   mms_object(mms, &e, item.v, item.len, false) == MMS_NONE) {
+			   mms_object(mms, &e, item.v, item.len, false, &mms->last) == MMS_NONE) {
 			failure(&e, MMS_NON_EXISTENT);
 		}
 	}
@@ -384,7 +384,7 @@ static void get_variable_access_attributes(struct zelos_mms_core *mms, int s,
 	mms_bool(&e, 0x80, false);
 	mms_begin(&e, 0xA2);
 	if (!mms_find(req, 0xA0, &name) || !object_item(mms, &name, &item) ||
-	    mms_object(mms, &e, item.v, item.len, true) == MMS_NONE) {
+	    mms_object(mms, &e, item.v, item.len, true, NULL) == MMS_NONE) {
 		error(mms, s, id, ERROR_DEFINITION, OBJECT_UNDEFINED);
 		return;
 	}
@@ -411,7 +411,7 @@ static void get_named_variable_list_attributes(struct zelos_mms_core *mms, int s
 	mms_bool(&e, 0x80, false);
 	mms_begin(&e, 0xA1);
 	for (size_t m = 0; m < model->data_sets[ds].count; m++) {
-		mms_leaf_name(model, model->data_sets[ds].members[m], name);
+		mms_member_name(model, &model->data_sets[ds], m, name);
 		mms_begin(&e, 0x30);
 		mms_begin(&e, 0xA0);
 		mms_begin(&e, 0xA1);

@@ -28,6 +28,8 @@
 #define BRCB 2
 #define MSEC_PER_DAY 86400000
 #define MSEC_PER_S 1000
+/* 1970-01-01 to 1984-01-01. */
+#define EPOCH_1984_MS (5113LL * MSEC_PER_DAY)
 
 static const struct {
 	const char *name;
@@ -103,9 +105,13 @@ void mms_rcb_init(struct zelos_mms_core *mms, uint32_t boot)
 	}
 }
 
-/* BINARY-TIME with a date: ms of the day, then days since 1984-01-01. */
-static void binary_time(struct mms_enc *e, int64_t ms)
+/*
+ * BINARY-TIME with a date: ms of the day, then days since 1984-01-01. A time
+ * before 1984 is one without a clock, since boot: taken from 1984 as it is.
+ */
+static void binary_time(struct mms_enc *e, int64_t utc_ms)
 {
+	const int64_t ms = utc_ms >= EPOCH_1984_MS ? utc_ms - EPOCH_1984_MS : utc_ms;
 	const uint32_t of_day = (uint32_t)(ms % MSEC_PER_DAY);
 	const uint16_t days = (uint16_t)(ms / MSEC_PER_DAY);
 
@@ -226,18 +232,36 @@ void mms_rcb_type(struct mms_enc *e, const struct zelos_mms_rcb *rcb, uint8_t at
 	}
 }
 
-static uint32_t all_members(const struct zelos_mms_data_set *ds)
+static struct zelos_mms_hits all_members(const struct zelos_mms_data_set *ds)
 {
-	return (uint32_t)((1ULL << ds->count) - 1);
+	return (struct zelos_mms_hits){.dchg = (uint32_t)((1ULL << ds->count) - 1)};
 }
 
-/* The most a member's value takes as Data. */
-static size_t value_max(uint8_t type)
+static uint32_t members(struct zelos_mms_hits hits)
 {
-	return type == ZELOS_MMS_BOOLEAN   ? 3
-	       : type == ZELOS_MMS_DBPOS   ? 4
-	       : type == ZELOS_MMS_QUALITY ? 5
-					   : 7;
+	return hits.dchg | hits.qchg;
+}
+
+/* The most a member's value takes as Data; for a data object an upper bound. */
+static size_t member_max(const struct zelos_mms_model *model, const struct zelos_mms_data_set *ds,
+			 size_t m)
+{
+	size_t n = 0;
+
+	for (uint8_t i = ds->members[m]; i < mms_member_end(model, ds, m); i++) {
+		const uint8_t type = model->leaves[i].type;
+
+		n += type == ZELOS_MMS_BOOLEAN   ? 3
+		     : type == ZELOS_MMS_DBPOS   ? 4
+		     : type == ZELOS_MMS_QUALITY ? 5
+		     : type == ZELOS_MMS_TIME    ? 10
+						 : 7;
+		/* A structure for every level above the leaf, its length in up to 3 bytes. */
+		for (const char *p = model->leaves[i].path; ds->objects && *p != 0; p++) {
+			n += *p == '$' ? 4 : 0;
+		}
+	}
+	return n;
 }
 
 /* The block's largest report as an MMS PDU: every member, each value at its longest. */
@@ -259,9 +283,9 @@ static size_t report_max(const struct zelos_mms_core *mms, uint8_t r)
 	n += (st->opt_flds & OPT_CONF_REV) != 0 ? 7 : 0;
 	for (size_t m = 0; m < ds->count; m++) {
 		if ((st->opt_flds & OPT_DATA_REF) != 0) {
-			n += 3 + ld + 1 + mms_leaf_name(model, ds->members[m], name);
+			n += 3 + ld + 1 + mms_member_name(model, ds, m, name);
 		}
-		n += value_max(model->leaves[ds->members[m]].type);
+		n += member_max(model, ds, m);
 		n += (st->opt_flds & OPT_REASON) != 0 ? 4 : 0;
 	}
 	return n;
@@ -279,6 +303,7 @@ static void send_report(struct zelos_mms_core *mms, uint8_t r, const struct zelo
 			     (ring != NULL ? OPT_FLDS : OPT_FLDS & ~(OPT_BUF_OVFL | OPT_ENTRY_ID));
 	struct mms_enc e = {.buf = &mms->out[ZELOS_MMS_HEAD], .cap = mms->conn[st->conn].pdu_size};
 	uint8_t bits[1 + (ZELOS_MMS_MEMBERS_MAX + 7) / 8] = {(uint8_t)((8 - ds->count % 8) % 8)};
+	const uint32_t inclusion = members(en->hits);
 	char ref[ZELOS_MMS_REF_MAX + 1];
 	char name[ZELOS_MMS_NAME_MAX + 1];
 
@@ -311,28 +336,31 @@ static void send_report(struct zelos_mms_core *mms, uint8_t r, const struct zelo
 		mms_int(&e, MMS_UNSIGNED, model->rcbs[r].conf_rev);
 	}
 	for (size_t m = 0; m < ds->count; m++) {
-		if ((en->inclusion >> m & 1) != 0) {
+		if ((inclusion >> m & 1) != 0) {
 			bits[1 + m / 8] |= (uint8_t)(0x80 >> (m % 8));
 		}
 	}
 	mms_tlv(&e, MMS_BIT_STRING, bits, 1 + (ds->count + 7) / 8);
 	for (size_t m = 0; m < ds->count && (opt & OPT_DATA_REF) != 0; m++) {
-		if ((en->inclusion >> m & 1) != 0) {
-			mms_leaf_name(model, ds->members[m], name);
+		if ((inclusion >> m & 1) != 0) {
+			mms_member_name(model, ds, m, name);
 			mms_join(ref, sizeof(ref), model->ld, '/', name);
 			mms_str(&e, MMS_VISIBLE_STRING, ref);
 		}
 	}
 	for (size_t m = 0; m < ds->count; m++) {
-		if ((en->inclusion >> m & 1) != 0) {
-			mms_value(&e, model->leaves[ds->members[m]].type, en->value[m]);
+		if ((inclusion >> m & 1) != 0) {
+			mms_member_value(mms, &e, ds, m, &en->at);
 		}
 	}
 	for (size_t m = 0; m < ds->count && (opt & OPT_REASON) != 0; m++) {
-		const bool quality = model->leaves[ds->members[m]].type == ZELOS_MMS_QUALITY;
-		const uint8_t reason = en->reason != 0 ? en->reason : quality ? QCHG : DCHG;
+		uint8_t reason = en->reason;
 
-		if ((en->inclusion >> m & 1) != 0) {
+		if (reason == 0) {
+			reason = ((en->hits.dchg >> m & 1) != 0 ? DCHG : 0) |
+				 ((en->hits.qchg >> m & 1) != 0 ? QCHG : 0);
+		}
+		if ((inclusion >> m & 1) != 0) {
 			mms_tlv(&e, MMS_BIT_STRING, (uint8_t[]){1, reason}, 2);
 		}
 	}
@@ -350,24 +378,15 @@ static void send_report(struct zelos_mms_core *mms, uint8_t r, const struct zelo
 	}
 }
 
-/* A report of the members in inclusion, their values as last read. */
-static void fill(const struct zelos_mms_core *mms, uint8_t r, struct zelos_mms_entry *en,
-		 uint32_t inclusion, uint8_t reason, int64_t time)
+/* A report of the members in hits, made at `time`, the values as last read. */
+static void fill(const struct zelos_mms_core *mms, struct zelos_mms_entry *en,
+		 struct zelos_mms_hits hits, uint8_t reason, int64_t time)
 {
-	const struct zelos_mms_model *model = mms->model;
-	const struct zelos_mms_data_set *ds = &model->data_sets[mms->rcb[r].data_set];
-
-	memset(en, 0, sizeof(*en));
-	en->time = time;
-	en->inclusion = inclusion;
+	en->id = 0;
+	en->time = time + mms->ahead;
+	en->hits = hits;
 	en->reason = reason;
-	for (size_t m = 0; m < ds->count; m++) {
-		const uint8_t value = model->leaves[ds->members[m]].value;
-
-		if (value < model->value_count) {
-			en->value[m] = mms->last[value];
-		}
-	}
+	en->at = mms->last;
 }
 
 /* Buffered: into the ring, the oldest entry making room. Unbuffered: to the client now. */
@@ -402,19 +421,19 @@ static void emit(struct zelos_mms_core *mms, uint8_t r, const struct zelos_mms_e
 static void flush(struct zelos_mms_core *mms, uint8_t r)
 {
 	struct zelos_mms_rcb_state *st = &mms->rcb[r];
-	struct zelos_mms_entry en;
+	struct zelos_mms_entry *en = &mms->entry;
 
-	if (st->pending == 0) {
+	if (members(st->pending) == 0) {
 		return;
 	}
-	fill(mms, r, &en, st->pending, 0, st->pending_since);
-	st->pending = 0;
-	emit(mms, r, &en);
+	fill(mms, en, st->pending, 0, st->pending_since);
+	st->pending = (struct zelos_mms_hits){0};
+	emit(mms, r, en);
 }
 
 static void purge(struct zelos_mms_rcb_state *st)
 {
-	st->pending = 0;
+	st->pending = (struct zelos_mms_hits){0};
 	if (st->ring != NULL) {
 		st->ring->count = 0;
 		st->ring->unsent = 0;
@@ -447,7 +466,7 @@ static void disable(struct zelos_mms_rcb_state *st)
 	st->enabled = false;
 	st->gi = false;
 	if (st->ring == NULL) {
-		st->pending = 0;
+		st->pending = (struct zelos_mms_hits){0};
 	}
 }
 
@@ -730,28 +749,34 @@ static union zelos_mms_value clean(uint8_t type, union zelos_mms_value v)
 }
 
 /* The block's members among the values that changed, by its trigger options. */
-static uint32_t triggered(const struct zelos_mms_core *mms, uint8_t r, const bool *changed)
+static struct zelos_mms_hits triggered(const struct zelos_mms_core *mms, uint8_t r,
+				       const bool *changed)
 {
 	const struct zelos_mms_model *model = mms->model;
 	const struct zelos_mms_rcb_state *st = &mms->rcb[r];
 	const struct zelos_mms_data_set *ds;
-	uint32_t hit = 0;
+	struct zelos_mms_hits hits = {0};
 
 	/* An unbuffered block that is not enabled notes nothing. */
 	if (st->data_set == ZELOS_MMS_NO_DATA_SET || (st->ring == NULL && !st->enabled)) {
-		return 0;
+		return hits;
 	}
 	ds = &model->data_sets[st->data_set];
 	for (size_t m = 0; m < ds->count; m++) {
-		const struct zelos_mms_leaf *l = &model->leaves[ds->members[m]];
-		const uint8_t trigger = l->type == ZELOS_MMS_QUALITY ? QCHG : DCHG;
+		for (uint8_t i = ds->members[m]; i < mms_member_end(model, ds, m); i++) {
+			const struct zelos_mms_leaf *l = &model->leaves[i];
 
-		if (l->value < model->value_count && changed[l->value] &&
-		    (st->trg_ops & trigger) != 0) {
-			hit |= 1U << m;
+			if (l->value >= model->value_count || !changed[l->value]) {
+				continue;
+			}
+			if (l->type == ZELOS_MMS_QUALITY) {
+				hits.qchg |= (st->trg_ops & QCHG) != 0 ? 1U << m : 0;
+			} else {
+				hits.dchg |= (st->trg_ops & DCHG) != 0 ? 1U << m : 0;
+			}
 		}
 	}
-	return hit;
+	return hits;
 }
 
 void mms_scan(struct zelos_mms_core *mms)
@@ -769,8 +794,8 @@ void mms_scan(struct zelos_mms_core *mms)
 		if (l->value < model->value_count) {
 			now[l->value] = clean(l->type, now[l->value]);
 			/* By its bytes: a NaN that stays is no change. */
-			changed[l->value] =
-				memcmp(&now[l->value], &mms->last[l->value], sizeof(now[0])) != 0;
+			changed[l->value] = memcmp(&now[l->value], &mms->last.value[l->value],
+						   sizeof(now[0])) != 0;
 			any = any || changed[l->value];
 		}
 	}
@@ -779,25 +804,27 @@ void mms_scan(struct zelos_mms_core *mms)
 	}
 	/* A member that changes again while its first change waits: that report goes first. */
 	for (uint8_t r = 0; r < model->rcb_count; r++) {
-		if ((triggered(mms, r, changed) & mms->rcb[r].pending) != 0) {
+		if ((members(triggered(mms, r, changed)) & members(mms->rcb[r].pending)) != 0) {
 			flush(mms, r);
 		}
 	}
 	for (size_t i = 0; i < model->value_count; i++) {
 		if (changed[i]) {
-			mms->last[i] = now[i];
-			mms->changed[i] = mms->now;
+			mms->last.value[i] = now[i];
+			mms->last.changed[i] = mms->now + mms->ahead;
+			mms->last.quality[i] = mms->time_quality;
 		}
 	}
 	for (uint8_t r = 0; r < model->rcb_count; r++) {
 		struct zelos_mms_rcb_state *st = &mms->rcb[r];
-		const uint32_t hit = triggered(mms, r, changed);
+		const struct zelos_mms_hits hits = triggered(mms, r, changed);
 
-		if (hit != 0 && st->pending == 0) {
+		if (members(hits) != 0 && members(st->pending) == 0) {
 			st->pending_since = mms->now;
 			st->pending_until = mms->now + st->buf_tm;
 		}
-		st->pending |= hit;
+		st->pending.dchg |= hits.dchg;
+		st->pending.qchg |= hits.qchg;
 	}
 }
 
@@ -809,7 +836,7 @@ int64_t mms_report_run(struct zelos_mms_core *mms)
 	for (uint8_t r = 0; r < mms->model->rcb_count; r++) {
 		struct zelos_mms_rcb_state *st = &mms->rcb[r];
 		struct zelos_mms_ring *ring = st->ring;
-		struct zelos_mms_entry en;
+		struct zelos_mms_entry *en = &mms->entry;
 		bool integrity;
 
 		if (st->conn < 0 && st->hold_until != 0 && now >= st->hold_until) {
@@ -821,9 +848,9 @@ int64_t mms_report_run(struct zelos_mms_core *mms)
 			flush(mms, r);
 		}
 		if (integrity && st->enabled && now >= st->integrity_at) {
-			fill(mms, r, &en, all_members(&mms->model->data_sets[st->data_set]),
-			     INTEGRITY, now);
-			emit(mms, r, &en);
+			fill(mms, en, all_members(&mms->model->data_sets[st->data_set]), INTEGRITY,
+			     now);
+			emit(mms, r, en);
 			st->integrity_at += st->intg_pd;
 			/* Late: on from now, no catch-up burst. */
 			if (st->integrity_at <= now) {
@@ -839,19 +866,18 @@ int64_t mms_report_run(struct zelos_mms_core *mms)
 			send_report(mms, r, &ring->entry[at]);
 		}
 		if (st->enabled && st->gi && (ring == NULL || ring->unsent == 0)) {
-			fill(mms, r, &en, all_members(&mms->model->data_sets[st->data_set]), GI,
-			     now);
+			fill(mms, en, all_members(&mms->model->data_sets[st->data_set]), GI, now);
 			if (ring != NULL) {
-				en.id = ++ring->last;
+				en->id = ++ring->last;
 			}
 			st->gi = false;
-			send_report(mms, r, &en);
+			send_report(mms, r, en);
 		}
 
 		if (st->conn < 0 && st->hold_until != 0) {
 			next = MMS_MIN(next, st->hold_until);
 		}
-		if (st->pending != 0) {
+		if (members(st->pending) != 0) {
 			next = MMS_MIN(next, st->pending_until);
 		}
 		if (st->enabled && (st->trg_ops & INTEGRITY) != 0 && st->intg_pd > 0) {
