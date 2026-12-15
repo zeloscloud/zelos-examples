@@ -4,8 +4,9 @@
  * value, q and t.
  *
  *   LLN0: Beh (on); the data sets ds_pdu and ds_dcdc, GOOSE's own, members in
- *   the same order; report control blocks brcb_pdu01 (buffered, ds_pdu) and
- *   urcb_dcdc01 (unbuffered, ds_dcdc).
+ *   the same order, and ds_pos, the channels' Pos as whole data objects;
+ *   report control blocks brcb_pdu01 (buffered, ds_pdu), urcb_dcdc01
+ *   (unbuffered, ds_dcdc) and brcb_pos01 (buffered, ds_pos).
  *   XSWI1-8 Pos (Dbpos), PTRC1-8 Tr, EmcyGGIO1 IntIn1: the PDU's channels
  *   powered, their trip latches, overcurrent EMCYs since boot. Read when the
  *   PDU says they changed.
@@ -66,15 +67,21 @@ static const uint8_t ds_pdu[] = {
 	LEAF(10), LEAF(11), LEAF(12), LEAF(13), LEAF(14), LEAF(15), LEAF(16), LEAF(17),
 };
 static const uint8_t ds_dcdc[] = {LEAF(18), LEAF(19), LEAF(20), LEAF(21), LEAF(22)};
+/* XSWI1-8 Pos, each with its stVal, q and t. */
+static const uint8_t ds_pos[] = {
+	LEAF(1), LEAF(2), LEAF(3), LEAF(4), LEAF(5), LEAF(6), LEAF(7), LEAF(8),
+};
 
 static const struct zelos_mms_data_set data_sets[] = {
 	{"LLN0$ds_pdu", ds_pdu, ARRAY_SIZE(ds_pdu)},
 	{"LLN0$ds_dcdc", ds_dcdc, ARRAY_SIZE(ds_dcdc)},
+	{"LLN0$ds_pos", ds_pos, ARRAY_SIZE(ds_pos), true},
 };
 
 static const struct zelos_mms_rcb rcbs[] = {
 	{"LLN0", "brcb_pdu01", true, 0, 1},
 	{"LLN0", "urcb_dcdc01", false, 1, 1},
+	{"LLN0", "brcb_pos01", true, 2, 1},
 };
 
 static void read_values(union zelos_mms_value *v)

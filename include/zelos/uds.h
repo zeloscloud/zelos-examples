@@ -170,7 +170,7 @@ struct zelos_uds_io {
 };
 
 #define ZELOS_UDS_ROUTINE_RESULT_MAX 8
-#define ZELOS_UDS_ROUTINE_OPTION_MAX 4
+#define ZELOS_UDS_ROUTINE_OPTION_MAX 8
 
 /*
  * A node's routine: started with 0x31 0x01 and an option record of exactly

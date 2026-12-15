@@ -73,11 +73,18 @@ int zelos_mms_core_init(struct zelos_mms_core *mms, const struct zelos_mms_model
 	mms->model = model;
 	mms->ops = ops;
 	mms->ctx = ctx;
+	mms->time_quality = ZELOS_MMS_NO_CLOCK;
 	/* The values at start, before any block looks at them: no change, no report. */
 	mms_scan(mms);
-	memset(mms->changed, 0, sizeof(mms->changed));
+	memset(mms->last.changed, 0, sizeof(mms->last.changed));
 	mms_rcb_init(mms, boot);
 	return 0;
+}
+
+void zelos_mms_core_clock(struct zelos_mms_core *mms, int64_t ahead, uint8_t quality)
+{
+	mms->ahead = ahead;
+	mms->time_quality = quality;
 }
 
 int zelos_mms_core_accept(struct zelos_mms_core *mms, const uint8_t *peer, size_t peer_len,

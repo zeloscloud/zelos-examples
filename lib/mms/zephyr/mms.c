@@ -6,7 +6,8 @@
  * blocking send waits CONFIG_NET_SOCKET_MAX_SEND_WAIT, 10 s, unless
  * CONFIG_NET_CONTEXT_SNDTIMEO is built in and SO_SNDTIMEO set. TCP keepalive
  * probes a silent client every 5 s and closes one that does not answer three
- * probes a second apart. zelos_mms_poke() is served within POLL_MS.
+ * probes a second apart. zelos_mms_poke() and zelos_mms_clock() are served
+ * within POLL_MS.
  */
 
 #include <zelos/eth.h>
@@ -19,7 +20,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/random/random.h>
+#include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 
 LOG_MODULE_REGISTER(zelos_mms, LOG_LEVEL_INF);
 
@@ -48,9 +51,46 @@ static atomic_t poked;
 /* Set by the reboot hook: the MMS thread touches no socket after. */
 static atomic_t rebooting;
 
+/* The clock as zelos_mms_clock() gave it, for the MMS thread to hand the core. */
+static struct k_spinlock clock_lock;
+static int64_t clock_ahead;
+static uint8_t clock_quality = ZELOS_MMS_NO_CLOCK;
+static atomic_t clock_new;
+
 void zelos_mms_poke(void)
 {
 	atomic_set(&poked, 1);
+}
+
+void zelos_mms_clock(int64_t utc_ms, uint8_t quality)
+{
+	const int64_t ahead = utc_ms - k_uptime_get();
+	const k_spinlock_key_t key = k_spin_lock(&clock_lock);
+
+	clock_ahead = ahead;
+	clock_quality = quality;
+	k_spin_unlock(&clock_lock, key);
+	atomic_set(&clock_new, 1);
+}
+
+static int64_t clock_get(uint8_t *quality)
+{
+	const k_spinlock_key_t key = k_spin_lock(&clock_lock);
+	const int64_t ahead = clock_ahead;
+
+	*quality = clock_quality;
+	k_spin_unlock(&clock_lock, key);
+	return ahead;
+}
+
+uint8_t zelos_mms_routine(const uint8_t *option, uint8_t *result)
+{
+	const int64_t utc_ms = (int64_t)sys_get_be48(&option[1]);
+
+	/* No time: time since boot. */
+	zelos_mms_clock(utc_ms != 0 ? utc_ms : k_uptime_get(), option[0]);
+	sys_put_be48((uint64_t)(k_uptime_get() + clock_get(&result[0])), &result[1]);
+	return ZELOS_MMS_ROUTINE_OPTION;
 }
 
 static bool send_all(void *ctx, int s, const uint8_t *data, size_t len)
@@ -173,6 +213,12 @@ static void run(void *p1, void *p2, void *p3)
 
 		if (atomic_get(&rebooting)) {
 			k_sleep(K_FOREVER);
+		}
+		if (atomic_clear(&clock_new)) {
+			uint8_t quality;
+			const int64_t ahead = clock_get(&quality);
+
+			zelos_mms_core_clock(&core, ahead, quality);
 		}
 		up = zelos_eth_ipv4_usable(zelos_eth_ipv4());
 		if (up && listener < 0) {

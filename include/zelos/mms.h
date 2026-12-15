@@ -32,8 +32,13 @@
  * reads from it and reports its changes. They are read when poked, every
  * scan_ms, and before a read is served. A quality leaf without a value is
  * always good. A time leaf is core-owned: when a value of its data object last
- * changed, as time since boot from 1970-01-01 with the quality "clock not
- * synchronized"; 0 until the first change.
+ * changed, by the clock as it was then (zelos_mms_clock()); 0 until the first
+ * change. Without a clock it is time since boot from 1970-01-01 with the
+ * quality "clock not synchronized".
+ *
+ * A data set lists data attributes or, with objects set, whole data objects
+ * (functionally constrained data): such a member is named to its data object
+ * and is the structure a read of it gives, t included.
  *
  * Report control blocks (IEC 61850-7-2), attributes in the order of 8-1:
  * RptID, RptEna, Resv (unbuffered only), DatSet, ConfRev, OptFlds, BufTm,
@@ -50,7 +55,9 @@
  *     buffered one with ResvTms above 0 stays reserved that many seconds for
  *     a client of the same address. ResvTms -1 is not used.
  *   - Triggers: data change (a value leaf), quality change (a quality leaf),
- *     integrity every IntgPd ms, general interrogation. Changes within BufTm
+ *     integrity every IntgPd ms, general interrogation. A data object is
+ *     reported whole when a leaf of it triggers, with that leaf's reason, or
+ *     both. Changes within BufTm
  *     ms of the first go in one report; a member changing twice sends the
  *     first report at once. SqNum starts at 0 when enabled and wraps at 8
  *     bits unbuffered, 16 buffered.
@@ -70,8 +77,13 @@
  *     without a client they would push the changes out of the ring.
  *   - Writing an attribute the value it has purges nothing. Changing RptID,
  *     DatSet, BufTm, TrgOps or IntgPd purges the buffer, as does PurgeBuf.
- *   - TimeofEntry is a BINARY-TIME, which cannot hold a date before 1984: it
- *     is time since boot from 1984-01-01.
+ *   - TimeofEntry is a BINARY-TIME, which cannot hold a date before 1984:
+ *     without a clock it is time since boot from 1984-01-01.
+ *
+ * Test knob: UDS RoutineControl ZELOS_MMS_ROUTINE (extended session; with
+ * lib/uds) sets the clock. Option record: the TimeQuality octet, then UTC in
+ * ms since 1970-01-01 (6 bytes, big-endian), 0 for time since boot. Result:
+ * the same two as the node has them.
  *
  * A send that fails closes that connection. The core never waits on a client;
  * the socket layer's send may, for half a second at most.
@@ -104,6 +116,13 @@
 #define ZELOS_MMS_BURST 8
 /* A leaf without a value: a quality that is always good, or a time. */
 #define ZELOS_MMS_NO_VALUE 0xFF
+/* TimeQuality (IEC 61850-7-2): two of its flags, and the fraction's accuracy unspecified. */
+#define ZELOS_MMS_CLOCK_FAILURE 0x40
+#define ZELOS_MMS_CLOCK_NOT_SYNCHRONIZED 0x20
+#define ZELOS_MMS_ACCURACY_UNSPECIFIED 0x1F
+#define ZELOS_MMS_NO_CLOCK (ZELOS_MMS_CLOCK_NOT_SYNCHRONIZED | ZELOS_MMS_ACCURACY_UNSPECIFIED)
+#define ZELOS_MMS_ROUTINE 0x6186
+#define ZELOS_MMS_ROUTINE_OPTION 7
 /* A report control block without a data set. */
 #define ZELOS_MMS_NO_DATA_SET 0xFF
 
@@ -144,11 +163,15 @@ struct zelos_mms_leaf {
 	uint8_t value;
 };
 
-/* A data set: "LLN0$ds", its members as indices into the leaves. */
+/*
+ * A data set: "LLN0$ds", its members as indices into the leaves. With objects,
+ * each is the first leaf of a data object, and the member is that object.
+ */
 struct zelos_mms_data_set {
 	const char *name;
 	const uint8_t *members;
 	uint8_t count;
+	bool objects;
 };
 
 /* A report control block: "LLN0", "brcb01". Its logical node must have a leaf. */
@@ -165,7 +188,8 @@ struct zelos_mms_rcb {
  * The server's model: one logical device. The leaves go depth first: those of
  * one logical node together, of one functional constraint within it together,
  * and so on down the path. A time leaf stamps the values of its own data
- * object (the path's first part). Data set members are not time leaves.
+ * object (the path's first part). A data attribute listed in a data set is
+ * not a time leaf.
  */
 struct zelos_mms_model {
 	/* The logical device: the MMS domain. */
@@ -197,6 +221,15 @@ int zelos_mms_start(const struct zelos_mms_model *model);
 
 /* A value may have changed: read them within 10 ms and report what did. Any context. */
 void zelos_mms_poke(void);
+
+/*
+ * The node's clock: UTC now in ms since 1970-01-01, and its TimeQuality.
+ * Changes from here on are stamped by it. Any context.
+ */
+void zelos_mms_clock(int64_t utc_ms, uint8_t quality);
+
+/* The UDS routine ZELOS_MMS_ROUTINE: option as above; returns the result's length. */
+uint8_t zelos_mms_routine(const uint8_t *option, uint8_t *result);
 
 #endif /* CONFIG_ZELOS_MMS */
 
@@ -258,14 +291,28 @@ struct zelos_mms_conn {
 	uint8_t buf[ZELOS_MMS_SPDU_MAX];
 };
 
-/* One report as a buffered block keeps it; members by their place in the data set. */
+/* The values as read; when each last changed, UTC ms, and the clock's quality then. */
+struct zelos_mms_values {
+	union zelos_mms_value value[ZELOS_MMS_VALUES_MAX];
+	int64_t changed[ZELOS_MMS_VALUES_MAX];
+	uint8_t quality[ZELOS_MMS_VALUES_MAX];
+};
+
+/* Members of a data set, by their place in it: those a value's change includes, a quality's. */
+struct zelos_mms_hits {
+	uint32_t dchg;
+	uint32_t qchg;
+};
+
+/* One report as a buffered block keeps it: its members and the values as they were. */
 struct zelos_mms_entry {
 	uint64_t id;
+	/* UTC ms. */
 	int64_t time;
-	uint32_t inclusion;
+	struct zelos_mms_hits hits;
 	/* Every member's reason for inclusion, or 0: each one's own change. */
 	uint8_t reason;
-	union zelos_mms_value value[ZELOS_MMS_MEMBERS_MAX];
+	struct zelos_mms_values at;
 };
 
 struct zelos_mms_ring {
@@ -303,7 +350,7 @@ struct zelos_mms_rcb_state {
 	/* A general interrogation is due. */
 	bool gi;
 	/* Members changed and not reported yet, since when, and when BufTm ends. */
-	uint32_t pending;
+	struct zelos_mms_hits pending;
 	int64_t pending_since;
 	int64_t pending_until;
 	int64_t integrity_at;
@@ -321,9 +368,13 @@ struct zelos_mms_core {
 	struct zelos_mms_conn conn[ZELOS_MMS_SOCKETS];
 	struct zelos_mms_rcb_state rcb[ZELOS_MMS_RCBS_MAX];
 	struct zelos_mms_ring ring[ZELOS_MMS_BUFFERED_MAX];
-	/* The values as last read, and when each last changed. */
-	union zelos_mms_value last[ZELOS_MMS_VALUES_MAX];
-	int64_t changed[ZELOS_MMS_VALUES_MAX];
+	/* UTC less now, ms, and the TimeQuality of a change stamped now. */
+	int64_t ahead;
+	uint8_t time_quality;
+	/* The values as last read. */
+	struct zelos_mms_values last;
+	/* The report being made: kept off the stack. */
+	struct zelos_mms_entry entry;
 	uint8_t out[ZELOS_MMS_FRAME_MAX];
 };
 
@@ -357,6 +408,9 @@ int64_t zelos_mms_core_tick(struct zelos_mms_core *mms, int64_t now);
 
 /** A value may have changed: read them now, then as zelos_mms_core_tick(). */
 int64_t zelos_mms_core_poke(struct zelos_mms_core *mms, int64_t now);
+
+/** The clock: UTC is `ahead` ms ahead of `now`, with this TimeQuality. */
+void zelos_mms_core_clock(struct zelos_mms_core *mms, int64_t ahead, uint8_t quality);
 
 /* Associated clients. */
 uint8_t zelos_mms_core_clients(const struct zelos_mms_core *mms);

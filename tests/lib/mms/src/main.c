@@ -968,6 +968,48 @@ ZTEST(mms, test_any_split_and_bad_input)
 	zassert_false(closed[a]);
 }
 
+ZTEST(mms, test_data_objects)
+{
+	/* Ind1 and Vol whole: the value, q and t. */
+	static const uint8_t whole[] = {3, 6};
+	static const struct zelos_mms_data_set sets[] = {{"LLN0$ds", whole, 2, true}};
+	/* 0x65000000 s UTC at 2000 ms: 0x014FF000 ms into day 0x38A3 from 1984-01-01. */
+	const int64_t ahead = 0x65000000LL * 1000 - 2000;
+	struct zelos_mms_model objects = model;
+	int s;
+
+	objects.data_sets = sets;
+	zassert_ok(zelos_mms_core_init(&mms, &objects, 0, &ops, NULL));
+	/* A synchronized clock, to the millisecond. */
+	zelos_mms_core_clock(&mms, ahead, 0x0A);
+	s = associate(peer, 0);
+	/* Sequence number, time stamp, reason and data reference. */
+	WRITE_ATTR(s, "LLN0$RP$urcb01$OptFlds", WRITTEN, 0x84, 0x03, 0x06, 0x74, 0x00);
+	WRITE_ATTR(s, "LLN0$RP$urcb01$RptEna", WRITTEN, B_TRUE);
+	sends[s] = 0;
+
+	/* A value and its quality change: the object whole, named to it, both reasons, t then. */
+	now = 2000;
+	values[IND].boolean = true;
+	values[IND_Q].quality = 0x4000;
+	zelos_mms_core_poke(&mms, now);
+	zassert_equal(sends[s], 1);
+	REPORT(s, 0, URCB_ID, 0x84, 0x03, 0x06, 0x74, 0x00, UNSIGNED(0), 0x8C, 0x06, 0x01, 0x4F,
+	       0xF0, 0x00, 0x38, 0xA3, 0x84, 0x02, 0x06, 0x80, 0x8A, 0x11, 'I', 'E', 'D', '/', 'G',
+	       'G', 'I', 'O', '1', '$', 'S', 'T', '$', 'I', 'n', 'd', '1', 0xA2, 0x12, B_TRUE, 0x84,
+	       0x03, 0x03, 0x40, 0x00, 0x91, 0x08, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A,
+	       0x84, 0x02, 0x01, 0x60);
+
+	/* The clock is lost: Ind1's t keeps the quality it was stamped with; Vol never changed. */
+	zelos_mms_core_clock(&mms, ahead, ZELOS_MMS_NO_CLOCK);
+	REQUEST(s, 0xA0, 0x19, 0x02, 0x01, 0x09, 0xA4, 0x14, 0xA1, 0x12, 0xA1, 0x10, 0xA1, 0x0E,
+		0x1A, 0x03, 'I', 'E', 'D', 0x1A, 0x07, 'L', 'L', 'N', '0', '$', 'd', 's');
+	RESULTS(s, 0xA4, 0xA2, 0x12, B_TRUE, 0x84, 0x03, 0x03, 0x40, 0x00, 0x91, 0x08, 0x65, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0xA2, 0x18, 0xA2, 0x07, 0x87, 0x05, 0x08, 0x00,
+		0x00, 0x00, 0x00, 0x84, 0x03, 0x03, 0x00, 0x00, 0x91, 0x08, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x3F);
+}
+
 ZTEST(mms, test_scan_period)
 {
 	struct zelos_mms_model scanned = model;
@@ -1005,6 +1047,10 @@ ZTEST(mms, test_model_is_checked)
 	/* A value index past the values. */
 	bad = model;
 	bad.value_count = VOL;
+	zassert_equal(zelos_mms_core_init(&mms, &bad, 0, &ops, NULL), -EINVAL);
+	/* A data object listed from its second leaf. */
+	bad = model;
+	bad.data_sets = &(const struct zelos_mms_data_set){"LLN0$ds", &members[1], 1, true};
 	zassert_equal(zelos_mms_core_init(&mms, &bad, 0, &ops, NULL), -EINVAL);
 }
 

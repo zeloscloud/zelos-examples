@@ -130,6 +130,12 @@ size_t mms_join(char *out, size_t cap, const char *a, char sep, const char *b);
 size_t mms_leaf_name(const struct zelos_mms_model *model, uint8_t leaf, char *out);
 /* The data set named item, or -1. */
 int mms_data_set(const struct zelos_mms_model *model, const uint8_t *item, size_t len);
+/* One past the last leaf of a data set's member m: its one leaf, or its data object's. */
+uint8_t mms_member_end(const struct zelos_mms_model *model, const struct zelos_mms_data_set *ds,
+		       size_t m);
+/* The member's item name, a data object's without its attributes; its length. */
+size_t mms_member_name(const struct zelos_mms_model *model, const struct zelos_mms_data_set *ds,
+		       size_t m, char *out);
 
 enum {
 	MMS_NONE,
@@ -140,11 +146,16 @@ enum {
 /* What item names: MMS_LEAF fills *at. */
 int mms_lookup(const struct zelos_mms_core *mms, const uint8_t *item, size_t len,
 	       struct mms_object *at);
-/* The object item names, as Data or as a TypeSpecification. MMS_NONE writes nothing. */
+/*
+ * The object item names, as a TypeSpecification or as Data from the values at.
+ * MMS_NONE writes nothing.
+ */
 int mms_object(const struct zelos_mms_core *mms, struct mms_enc *e, const uint8_t *item, size_t len,
-	       bool type);
-/* A model leaf's value as Data. */
-void mms_leaf_value(const struct zelos_mms_core *mms, struct mms_enc *e, uint8_t leaf);
+	       bool type, const struct zelos_mms_values *at);
+/* A data set member's value as Data, from the values at. */
+void mms_member_value(const struct zelos_mms_core *mms, struct mms_enc *e,
+		      const struct zelos_mms_data_set *ds, size_t m,
+		      const struct zelos_mms_values *at);
 
 const char *mms_rcb_attr(uint8_t attr);
 bool mms_rcb_has(const struct zelos_mms_rcb *rcb, uint8_t attr);
