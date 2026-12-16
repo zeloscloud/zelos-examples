@@ -101,6 +101,7 @@ void mms_rcb_init(struct zelos_mms_core *mms, uint32_t boot)
 			st->ring = &mms->ring[rings++];
 			st->ring->last = (uint64_t)boot << 32;
 			st->ring->lost = st->ring->last;
+			st->ring->resync = -1;
 		}
 	}
 }
@@ -507,8 +508,12 @@ static bool get_bits(const struct mms_tlv *d, uint16_t *v)
 	return true;
 }
 
-/* An EntryID a client read from a report: the entries after it are the unsent ones. */
-static int resume(struct zelos_mms_ring *ring, const uint8_t *v)
+/*
+ * An EntryID a client read from a report: the entries after it are the unsent
+ * ones when that client enables. All zeros is the first entry held, which is
+ * where an enable starts anyway: that, or one refused, leaves none written.
+ */
+static int resume(struct zelos_mms_ring *ring, const uint8_t *v, int s)
 {
 	uint64_t id = 0;
 	uint8_t unsent = 0;
@@ -516,8 +521,8 @@ static int resume(struct zelos_mms_ring *ring, const uint8_t *v)
 	for (size_t i = 0; i < 8; i++) {
 		id = id << 8 | v[i];
 	}
+	ring->resync = -1;
 	if (id == 0) {
-		ring->unsent = ring->count;
 		return MMS_SUCCESS;
 	}
 	if (id < ring->lost || id > ring->last) {
@@ -530,6 +535,7 @@ static int resume(struct zelos_mms_ring *ring, const uint8_t *v)
 	}
 	ring->unsent = unsent;
 	ring->overflow = false;
+	ring->resync = (int8_t)s;
 	return MMS_SUCCESS;
 }
 
@@ -614,6 +620,14 @@ int mms_rcb_write(struct zelos_mms_core *mms, uint8_t rcb, uint8_t attr, const s
 		st->enabled = true;
 		st->sq_num = 0;
 		st->integrity_at = mms->now + st->intg_pd;
+		if (st->ring != NULL) {
+			/* No EntryID written by this client: all that is held, and BufOvfl. */
+			if (st->ring->resync != s) {
+				st->ring->unsent = st->ring->count;
+				st->ring->overflow = true;
+			}
+			st->ring->resync = -1;
+		}
 		break;
 	case MMS_GI:
 		if (on && !st->enabled) {
@@ -699,7 +713,7 @@ int mms_rcb_write(struct zelos_mms_core *mms, uint8_t rcb, uint8_t attr, const s
 		}
 		break;
 	default:
-		return resume(st->ring, d->v);
+		return resume(st->ring, d->v, s);
 	}
 	return MMS_SUCCESS;
 }
@@ -709,6 +723,10 @@ void mms_rcb_closed(struct zelos_mms_core *mms, int s)
 	for (uint8_t r = 0; r < mms->model->rcb_count; r++) {
 		struct zelos_mms_rcb_state *st = &mms->rcb[r];
 
+		/* An EntryID it wrote and did not enable with is no other client's. */
+		if (st->ring != NULL && st->ring->resync == s) {
+			st->ring->resync = -1;
+		}
 		if (st->conn != s) {
 			continue;
 		}

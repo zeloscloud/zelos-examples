@@ -59,7 +59,7 @@ def tlv(b: bytes, i: int) -> tuple[int, int, int]:
 def parse(frame: bytes) -> dict:
     """The header and the IECGoosePdu's fields, by name. Asserts on structure."""
     dst, src, ethertype, appid, length, res1, res2 = struct.unpack_from("!6s6sHHHHH", frame)
-    assert ethertype == ETHERTYPE and (res1, res2) == (0, 0)
+    assert ethertype == ETHERTYPE
     tag, start, end = tlv(frame, 22)
     assert tag == 0x61 and end == 14 + length <= len(frame), (tag, end, length, len(frame))
     names = ["gocbRef", "timeAllowedtoLive", "datSet", "goID", "t", "stNum", "sqNum", "simulation", "confRev", "ndsCom", "numDatSetEntries", "allData"]
@@ -71,6 +71,8 @@ def parse(frame: bytes) -> dict:
         pdu[names[k]] = v.decode() if k in (0, 2, 3) else int.from_bytes(v, signed=True) if k in (1, 5, 6, 8, 10) else v
         i = b
     assert i == end and [n for n in names if n in pdu] == names, sorted(pdu)
+    # Reserved 1's top bit says the same as simulation; the rest is 0.
+    assert (res1, res2) == (0x8000 if any(pdu["simulation"]) else 0, 0), (res1, res2, pdu["simulation"])
     members, j = 0, 0
     while j < len(pdu["allData"]):
         j = tlv(pdu["allData"], j)[2]

@@ -67,12 +67,14 @@
  *     PDU.
  *   - Buffered: entries are kept in a ring of ZELOS_MMS_ENTRIES, also while
  *     the block is disabled or no client is connected. Enabling sends every
- *     entry not sent yet, oldest first, ZELOS_MMS_BURST per tick. Writing the
- *     EntryID of a report received sends everything after it; all zeros,
- *     everything held; an EntryID no longer held, or of an earlier boot, is
- *     refused on that attribute (object-value-invalid). BufOvfl marks the
- *     first report after an unsent entry was overwritten. General
- *     interrogation is never buffered and follows the entries waiting.
+ *     entry held, oldest first, ZELOS_MMS_BURST per tick, with BufOvfl on the
+ *     first report. A client that first writes the EntryID of a report
+ *     received is sent only what follows it, with BufOvfl on the first if
+ *     one of those was overwritten. All zeros is the first entry held, as
+ *     with none written; an EntryID no longer held, or of an earlier boot, is
+ *     refused on that attribute (object-value-invalid), and the enable sends
+ *     every entry held. General interrogation is never buffered and follows
+ *     the entries waiting.
  *     Integrity reports are made only while the block is enabled: buffered
  *     without a client they would push the changes out of the ring.
  *   - Writing an attribute the value it has purges nothing. Changing RptID,
@@ -321,8 +323,10 @@ struct zelos_mms_ring {
 	uint8_t head;
 	uint8_t count;
 	uint8_t unsent;
-	/* An unsent entry was overwritten: BufOvfl on the next report. */
+	/* BufOvfl on the next report: an unsent entry was overwritten, or no EntryID was written. */
 	bool overflow;
+	/* The socket whose EntryID unsent counts from, until it enables or closes, or -1. */
+	int8_t resync;
 	/* The last EntryID given, and the newest one no longer held. */
 	uint64_t last;
 	uint64_t lost;

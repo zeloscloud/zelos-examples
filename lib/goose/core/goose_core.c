@@ -170,9 +170,10 @@ static size_t frame(uint8_t *out, size_t cap, const uint8_t src_mac[6],
 	/* APPID to the PDU's end. */
 	length = 8 + 1 + len_size(body_len) + body_len;
 
+	/* Reserved 1's top bit says the same as the PDU's simulation. */
 	const uint8_t hdr[10] = {ZELOS_GOOSE_ETHERTYPE >> 8, ZELOS_GOOSE_ETHERTYPE & 0xFF,
 				 cb->appid >> 8, cb->appid & 0xFF, length >> 8, length & 0xFF,
-				 0, 0, 0, 0};
+				 pub->simulation ? 0x80 : 0, 0, 0, 0};
 
 	if (!put(&c, cb->dst, 6) || !put(&c, src_mac, 6) || !put(&c, hdr, sizeof(hdr)) ||
 	    !put_u8(&c, PDU_TAG) || !put_len(&c, body_len) || !put(&c, body, body_len)) {

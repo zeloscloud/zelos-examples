@@ -149,10 +149,10 @@ ZTEST(goose, test_frame)
 
 	zassert_mem_equal(f, on_change.dst, 6);
 	zassert_mem_equal(&f[6], mac, 6);
-	/* EtherType, APPID, Length from the APPID to the end, both reserved words 0. */
+	/* EtherType, APPID, Length from the APPID to the end, Reserved 1 with its simulation bit. */
 	zassert_mem_equal(&f[12], ((uint8_t[]){0x88, 0xB8, 0x00, 0x01}), 4);
 	zassert_equal((size_t)(f[16] << 8 | f[17]), n - 14);
-	zassert_mem_equal(&f[18], ((uint8_t[]){0, 0, 0, 0}), 4);
+	zassert_mem_equal(&f[18], ((uint8_t[]){0x80, 0, 0, 0}), 4);
 
 	zassert_mem_equal(field(0x80, &len), "IED/LLN0$GO$gcb", 15);
 	zassert_equal(len, 15);
@@ -169,8 +169,14 @@ ZTEST(goose, test_frame)
 	zassert_equal(SQ_NUM(), 0);
 	zassert_equal(f[n - 5], 0xAB, "allData last");
 
-	/* One octet short: no frame, the dry run zelos_goose_start() relies on. */
+	/* Simulation off: its bit clear. */
+	pub.simulation = false;
 	zelos_goose_update(&pub, 1, 7, MS(1500));
+	n = zelos_goose_poll(&pub, MS(1500), mac, f, sizeof(f));
+	zassert_equal(f[18], 0);
+
+	/* One octet short: no frame, the dry run zelos_goose_start() relies on. */
+	zelos_goose_update(&pub, 2, 7, MS(1500));
 	zassert_equal(zelos_goose_poll(&pub, MS(1500), mac, f, n - 1), 0);
 }
 

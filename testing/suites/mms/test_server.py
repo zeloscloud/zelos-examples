@@ -4,11 +4,12 @@
 What is tested, one visible behaviour per test: the model is the station file's
 (nodes/full/zelosfull.cid), a data object reads with its quality and time, the
 unbuffered block reports the DC-DC as it moves, the buffered block replays
-a PDU change made while no client was connected, and the block of whole data
+a PDU change made while no client was connected, to a client that enables it
+without resuming it sends everything it holds, and the block of whole data
 objects reports a change with its quality and time, by the clock the node is
 given over UDS.
 
-The last two switch a PDU channel over CANopen, so they take the node from a
+The last three switch a PDU channel over CANopen, so they take the node from a
 bench's own CANopen manager, as testing/suites/canopen does. On Renode, from
 the repository root:
 
@@ -179,7 +180,8 @@ def test_unbuffered_block_reports_the_dcdc(reports):
     rcb.enable(reports.client, URCB, SETTINGS)
     try:
         # The general interrogation's every member, then the members that moved, each scan.
-        first = reports.until(is_gi)[-1]
+        got = reports.until(is_gi)
+        first = got[-1]
         assert (first.data_set, len(first.entries)) == (f"{LD}/LLN0$ds_dcdc", 5)
         started = time.monotonic()
         changes = [reports.next() for _ in range(10)]
@@ -187,6 +189,8 @@ def test_unbuffered_block_reports_the_dcdc(reports):
     finally:
         rcb.disable(reports.client, URCB)
     assert all(e.reason.data_change for r in changes for e in r.entries)
+    # Counted from 0 at the enable.
+    assert got[0].seq_num == 0
     assert [r.seq_num for r in changes] == [(first.seq_num + 1 + k) % 256 for k in range(10)]
     # The cycle counter (member 4) moves every scan.
     assert all(any(e.index == 4 for e in r.entries) for r in changes)
@@ -217,10 +221,44 @@ def test_buffered_block_replays_a_change_made_while_away(host, pdu):
         replayed, *_, now = second.until(is_gi)
         assert [(e.index, dbpos(e.value), e.reason.data_change) for e in replayed.entries] == [(XSWI2, DBPOS_OFF, True)]
         assert replayed.entry_id != on.entry_id and replayed.time_of_entry > on.time_of_entry
+        # Counted from 0 at the enable; nothing after the entry resumed from was lost.
+        assert (replayed.seq_num, replayed.buf_ovfl) == (0, False)
         assert dbpos(now.entries[XSWI2].value) == DBPOS_OFF
     finally:
         rcb.disable(second.client, BRCB)
         second.client.close()
+
+
+def test_buffered_block_sends_all_it_holds_to_a_client_that_does_not_resume(host, pdu):
+    # Emptied, then enabled with no entry identifier written: the first report says entries may be missing.
+    first = Reports(host)
+    try:
+        rcb.enable(first.client, BRCB, dataclasses.replace(SETTINGS, purge_buf=True))
+        started = first.until(is_gi)
+        pdu.raw = CHANNEL_2
+        on = first.until(lambda r: any(e.reason.data_change for e in r.entries))[-1]
+    finally:
+        # Gone without disabling the block, as a client that lost its link.
+        first.client.close()
+    assert (started[0].seq_num, started[0].buf_ovfl) == (0, True)
+
+    # Off again while no client is connected.
+    pdu.raw = 0
+    time.sleep(bound(0.5))
+
+    # Enabled the same way: the change already received, then the one missed, then the present state.
+    second = Reports(host)
+    try:
+        rcb.enable(second.client, BRCB, SETTINGS)
+        *held, now = second.until(is_gi)
+    finally:
+        rcb.disable(second.client, BRCB)
+        second.client.close()
+    changes = [[(e.index, dbpos(e.value), e.reason.data_change) for e in r.entries] for r in held]
+    assert changes == [[(XSWI2, DBPOS_ON, True)], [(XSWI2, DBPOS_OFF, True)]], changes
+    assert held[0].entry_id == on.entry_id < held[1].entry_id
+    assert [(r.seq_num, r.buf_ovfl) for r in held] == [(0, True), (1, False)]
+    assert (now.seq_num, dbpos(now.entries[XSWI2].value)) == (2, DBPOS_OFF)
 
 
 def test_data_objects_report_with_the_time_of_the_change(host, pdu, pytestconfig):

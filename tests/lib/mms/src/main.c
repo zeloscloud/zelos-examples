@@ -817,8 +817,14 @@ ZTEST(mms, test_buffered_resume)
 	WRITE_ATTR(a, BRCB_ITEM "EntryID", VALUE_INVALID, ENTRY_ID(2));
 	WRITE_ATTR(a, BRCB_ITEM "IntgPd", WRITTEN, 0x86, 0x01, 0x00);
 
-	/* More changes than the ring holds while disabled: the oldest go, BufOvfl says so once. */
-	for (int i = 0; i < ZELOS_MMS_ENTRIES + 2; i++) {
+	/*
+	 * Entry 6 resumed from, then more changes than the ring holds while disabled: the
+	 * oldest go unsent, BufOvfl says so once.
+	 */
+	values[IND].boolean = !values[IND].boolean;
+	zelos_mms_core_poke(&mms, now);
+	WRITE_ATTR(a, BRCB_ITEM "EntryID", WRITTEN, ENTRY_ID(6));
+	for (int i = 0; i < ZELOS_MMS_ENTRIES + 1; i++) {
 		values[IND].boolean = !values[IND].boolean;
 		zelos_mms_core_poke(&mms, now);
 	}
@@ -847,6 +853,71 @@ ZTEST(mms, test_buffered_resume)
 	now += 1;
 	zelos_mms_core_tick(&mms, now);
 	WRITE_ATTR(b, BRCB_ITEM "ResvTms", WRITTEN, 0x85, 0x01, 0x05);
+}
+
+/* Enabled on s: the four entries held, oldest first, BufOvfl on the first. Disabled again. */
+static void enable_sends_all(int s)
+{
+	sends[s] = 0;
+	WRITE_ATTR(s, BRCB_ITEM "RptEna", WRITTEN, B_TRUE);
+	zassert_equal(sends[s], 5, "the response, four reports");
+	REPORT(s, 1, BRCB_HEAD(0), B_TRUE, ENTRY_ID(1), FIRST_ONLY, B_TRUE);
+	REPORT(s, 2, BRCB_HEAD(1), B_FALSE, ENTRY_ID(2), FIRST_ONLY, B_FALSE);
+	REPORT(s, 3, BRCB_HEAD(2), B_FALSE, ENTRY_ID(3), FIRST_ONLY, B_TRUE);
+	REPORT(s, 4, BRCB_HEAD(3), B_FALSE, ENTRY_ID(4), FIRST_ONLY, B_FALSE);
+	WRITE_ATTR(s, BRCB_ITEM "RptEna", WRITTEN, B_FALSE);
+}
+
+ZTEST(mms, test_buffered_plain_enable)
+{
+	int a = associate(peer, 0);
+	int b;
+
+	WRITE_ATTR(a, BRCB_ITEM "OptFlds", WRITTEN, 0x84, 0x03, 0x06, 0x43, 0x00);
+	WRITE_ATTR(a, BRCB_ITEM "RptEna", WRITTEN, B_TRUE);
+	sends[a] = 0;
+	/* Entries 1 and 2: received. BufOvfl on the first report after an enable. */
+	values[IND].boolean = true;
+	zelos_mms_core_poke(&mms, now);
+	values[IND].boolean = false;
+	zelos_mms_core_poke(&mms, now);
+	REPORT(a, 0, BRCB_HEAD(0), B_TRUE, ENTRY_ID(1), FIRST_ONLY, B_TRUE);
+	REPORT(a, 1, BRCB_HEAD(1), B_FALSE, ENTRY_ID(2), FIRST_ONLY, B_FALSE);
+
+	/* The link drops; entries 3 and 4 are made with no client. */
+	zelos_mms_core_close(&mms, a, now);
+	values[IND].boolean = true;
+	zelos_mms_core_poke(&mms, now);
+	values[IND].boolean = false;
+	zelos_mms_core_poke(&mms, now);
+
+	/* Enabled with no EntryID written: everything held, those received before too. */
+	b = associate(other, 0);
+	enable_sends_all(b);
+
+	/* After the EntryID of the last one received: what followed it, no BufOvfl. */
+	WRITE_ATTR(b, BRCB_ITEM "EntryID", WRITTEN, ENTRY_ID(2));
+	sends[b] = 0;
+	WRITE_ATTR(b, BRCB_ITEM "RptEna", WRITTEN, B_TRUE);
+	zassert_equal(sends[b], 3, "the response, two reports");
+	REPORT(b, 1, BRCB_HEAD(0), B_FALSE, ENTRY_ID(3), FIRST_ONLY, B_TRUE);
+	REPORT(b, 2, BRCB_HEAD(1), B_FALSE, ENTRY_ID(4), FIRST_ONLY, B_FALSE);
+	WRITE_ATTR(b, BRCB_ITEM "RptEna", WRITTEN, B_FALSE);
+
+	/* That EntryID was for that enable alone. */
+	enable_sends_all(b);
+	/* Nor does it stand once a later one is refused, or is all zeros: the first entry held. */
+	WRITE_ATTR(b, BRCB_ITEM "EntryID", WRITTEN, ENTRY_ID(2));
+	WRITE_ATTR(b, BRCB_ITEM "EntryID", VALUE_INVALID, ENTRY_ID(9));
+	enable_sends_all(b);
+	WRITE_ATTR(b, BRCB_ITEM "EntryID", WRITTEN, ENTRY_ID(2));
+	WRITE_ATTR(b, BRCB_ITEM "EntryID", WRITTEN, ENTRY_ID(0));
+	enable_sends_all(b);
+	/* Nor is it the next client's when the one that wrote it goes without enabling. */
+	WRITE_ATTR(b, BRCB_ITEM "EntryID", WRITTEN, ENTRY_ID(2));
+	zelos_mms_core_close(&mms, b, now);
+	a = associate(peer, 0);
+	enable_sends_all(a);
 }
 
 ZTEST(mms, test_refusals)
