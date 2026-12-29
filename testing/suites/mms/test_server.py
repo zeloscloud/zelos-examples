@@ -198,14 +198,19 @@ def test_unbuffered_block_reports_the_dcdc(reports):
 
 
 def test_buffered_block_replays_a_change_made_while_away(host, pdu):
+    entry_id = item("LLN0", "BR", "brcb_pdu01", "EntryID")
     # Channel 2 on: a report of that one member, with an entry identifier.
     first = Reports(host)
     try:
         rcb.enable(first.client, BRCB, dataclasses.replace(SETTINGS, purge_buf=True))
         first.until(is_gi)
+        # Emptied: the block names no entry. A general interrogation is none.
+        assert first.client.read(entry_id).value == bytes(8)
         pdu.raw = CHANNEL_2
         on = first.until(lambda r: any(e.reason.data_change for e in r.entries))[-1]
         assert [(e.index, dbpos(e.value), e.reason.data_change) for e in on.entries] == [(XSWI2, DBPOS_ON, True)]
+        # Enabled: the last entry sent.
+        assert first.client.read(entry_id).value == on.entry_id
     finally:
         # Gone without disabling the block, as a client that lost its link.
         first.client.close()
@@ -217,8 +222,11 @@ def test_buffered_block_replays_a_change_made_while_away(host, pdu):
     # Resumed after the last entry received: the missed change, as it was made, then the present state.
     second = Reports(host)
     try:
+        # Not enabled: the newest entry held, the change this client missed.
+        newest = second.client.read(entry_id).value
         rcb.enable(second.client, BRCB, dataclasses.replace(SETTINGS, entry_id=on.entry_id))
         replayed, *_, now = second.until(is_gi)
+        assert replayed.entry_id == newest
         assert [(e.index, dbpos(e.value), e.reason.data_change) for e in replayed.entries] == [(XSWI2, DBPOS_OFF, True)]
         assert replayed.entry_id != on.entry_id and replayed.time_of_entry > on.time_of_entry
         # Counted from 0 at the enable; nothing after the entry resumed from was lost.
