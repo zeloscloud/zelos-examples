@@ -76,7 +76,7 @@
           </DataSet>
             <ReportControl name="brcb_pdu" datSet="ds_pdu" rptID="ZELOSFULL/LLN0$BR$brcb_pdu01" confRev="1" buffered="true" bufTime="0" intgPd="0">
               <TrgOps dchg="true" qchg="true" gi="true"/>
-              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
+              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true" bufOvfl="true" entryID="true"/>
               <RptEnabled max="1"/>
             </ReportControl>
             <ReportControl name="urcb_dcdc" datSet="ds_dcdc" rptID="ZELOSFULL/LLN0$RP$urcb_dcdc01" confRev="1" buffered="false" bufTime="0" intgPd="0">
@@ -86,7 +86,7 @@
             </ReportControl>
             <ReportControl name="brcb_pos" datSet="ds_pos" rptID="ZELOSFULL/LLN0$BR$brcb_pos01" confRev="1" buffered="true" bufTime="0" intgPd="0">
               <TrgOps dchg="true" qchg="true" gi="true"/>
-              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true"/>
+              <OptFields seqNum="true" timeStamp="true" reasonCode="true" dataSet="true" bufOvfl="true" entryID="true"/>
               <RptEnabled max="1"/>
             </ReportControl>
             <GSEControl name="gcb_pdu" type="GOOSE" datSet="ds_pdu" appID="zelos-pdu" confRev="1"/>

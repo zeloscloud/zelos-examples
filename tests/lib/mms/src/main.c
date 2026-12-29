@@ -920,6 +920,57 @@ ZTEST(mms, test_buffered_plain_enable)
 	enable_sends_all(a);
 }
 
+/* In boot 7: EntryID n, and the time of entry n, made n ms after 1 s. */
+#define ID_7(n) 0x89, 0x08, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, n
+#define MADE(n) 0x8C, 0x06, 0x00, 0x00, 0x03, 0xE8 + (n), 0x00, 0x00
+#define NO_ENTRY ENTRY_ID(0), 0x8C, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+/* One entry more than two bursts. */
+#define HELD (2 * ZELOS_MMS_BURST + 1)
+
+ZTEST(mms, test_buffered_entry_attributes)
+{
+	static const char *const entry[] = {BRCB_ITEM "EntryID", BRCB_ITEM "TimeofEntry"};
+	int s;
+
+	/* Boot 7, the upper half of every EntryID. Nothing held: both read zeros. */
+	zassert_ok(zelos_mms_core_init(&mms, &model, 7, &ops, NULL));
+	s = associate(peer, 0);
+	read_items(s, entry, 2);
+	RESULTS(s, 0xA4, NO_ENTRY);
+
+	/* Not enabled: the newest entry held. */
+	for (int n = 1; n <= HELD; n++) {
+		values[IND].boolean = !values[IND].boolean;
+		zelos_mms_core_poke(&mms, ++now);
+	}
+	read_items(s, entry, 2);
+	RESULTS(s, 0xA4, ID_7(HELD), MADE(HELD));
+
+	/* Enabled with OptFlds as they start: BufOvfl and EntryID in the report. */
+	sends[s] = 0;
+	WRITE_ATTR(s, BRCB_ITEM "RptEna", WRITTEN, B_TRUE);
+	REPORT(s, 1, BRCB_ID, 0x84, 0x03, 0x06, 0x7B, 0x00, UNSIGNED(0), MADE(1), DAT_SET, B_TRUE,
+	       ID_7(1), FIRST_ONLY, B_TRUE, DCHG);
+	/*
+	 * Enabled: the last entry sent. A burst goes whenever bytes come in: one after the
+	 * enable, one before the read is answered, the last entry after it.
+	 */
+	read_items(s, entry, 2);
+	RESULTS_AT(s, 1 + 2 * ZELOS_MMS_BURST, 0xA4, ID_7(HELD - 1), MADE(HELD - 1));
+	/* A general interrogation takes an EntryID and is no entry. */
+	WRITE_ATTR(s, BRCB_ITEM "GI", WRITTEN, B_TRUE);
+	read_items(s, entry, 2);
+	RESULTS(s, 0xA4, ID_7(HELD), MADE(HELD));
+
+	/* Not enabled again: the same. Purged: none. */
+	WRITE_ATTR(s, BRCB_ITEM "RptEna", WRITTEN, B_FALSE);
+	read_items(s, entry, 2);
+	RESULTS(s, 0xA4, ID_7(HELD), MADE(HELD));
+	WRITE_ATTR(s, BRCB_ITEM "PurgeBuf", WRITTEN, B_TRUE);
+	read_items(s, entry, 2);
+	RESULTS(s, 0xA4, NO_ENTRY);
+}
+
 ZTEST(mms, test_refusals)
 {
 	const int a = associate(peer, 0);

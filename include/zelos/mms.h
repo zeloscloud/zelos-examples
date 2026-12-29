@@ -45,7 +45,8 @@
  * SqNum, TrgOps, IntgPd, GI, then PurgeBuf, EntryID, TimeofEntry and ResvTms
  * (buffered only), then Owner. At start: RptID the block's reference, TrgOps
  * data change, quality change and general interrogation, OptFlds sequence
- * number, time stamp, reason and data set name, BufTm 0, IntgPd 0.
+ * number, time stamp, reason and data set name, for a buffered block buffer
+ * overflow and entry ID too, BufTm 0, IntgPd 0.
  *   - A block belongs to the connection that reserved it (Resv, ResvTms above
  *     0) or enabled it; Owner is that client's address. Another connection's
  *     write answers temporarily-unavailable, as does any write but RptEna and
@@ -79,8 +80,11 @@
  *     without a client they would push the changes out of the ring.
  *   - Writing an attribute the value it has purges nothing. Changing RptID,
  *     DatSet, BufTm, TrgOps or IntgPd purges the buffer, as does PurgeBuf.
- *   - TimeofEntry is a BINARY-TIME, which cannot hold a date before 1984:
- *     without a clock it is time since boot from 1984-01-01.
+ *   - EntryID and TimeofEntry read the newest entry held or, while the block
+ *     is enabled, the last one sent; all zeros when there is none. A general
+ *     interrogation is no entry. TimeofEntry is a BINARY-TIME, which cannot
+ *     hold a date before 1984: without a clock it is time since boot from
+ *     1984-01-01.
  *
  * Test knob: UDS RoutineControl ZELOS_MMS_ROUTINE (extended session; with
  * lib/uds) sets the clock. Option record: the TimeQuality octet, then UTC in
@@ -330,8 +334,6 @@ struct zelos_mms_ring {
 	/* The last EntryID given, and the newest one no longer held. */
 	uint64_t last;
 	uint64_t lost;
-	/* TimeofEntry: when the last entry was made. */
-	int64_t time;
 };
 
 struct zelos_mms_rcb_state {

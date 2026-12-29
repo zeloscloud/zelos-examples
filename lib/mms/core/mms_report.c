@@ -98,6 +98,7 @@ void mms_rcb_init(struct zelos_mms_core *mms, uint32_t boot)
 		st->trg_ops = DCHG | QCHG | GI;
 		st->opt_flds = OPT_SEQ | OPT_TIME | OPT_REASON | OPT_DATA_SET;
 		if (mms->model->rcbs[r].buffered) {
+			st->opt_flds |= OPT_BUF_OVFL | OPT_ENTRY_ID;
 			st->ring = &mms->ring[rings++];
 			st->ring->last = (uint64_t)boot << 32;
 			st->ring->lost = st->ring->last;
@@ -133,9 +134,25 @@ static void entry_id(struct mms_enc *e, uint64_t id)
 	mms_tlv(e, MMS_OCTET_STRING, be, sizeof(be));
 }
 
+/*
+ * The entry EntryID and TimeofEntry name: the newest one held or, while the
+ * block is enabled, the last one sent. NULL: none.
+ */
+static const struct zelos_mms_entry *named_entry(const struct zelos_mms_rcb_state *st)
+{
+	const struct zelos_mms_ring *ring = st->ring;
+	const uint8_t newer = st->enabled ? ring->unsent : 0;
+
+	if (newer >= ring->count) {
+		return NULL;
+	}
+	return &ring->entry[(ring->head + ZELOS_MMS_ENTRIES - 1 - newer) % ZELOS_MMS_ENTRIES];
+}
+
 void mms_rcb_value(const struct zelos_mms_core *mms, struct mms_enc *e, uint8_t rcb, uint8_t attr)
 {
 	const struct zelos_mms_rcb_state *st = &mms->rcb[rcb];
+	const struct zelos_mms_entry *en;
 	char ref[ZELOS_MMS_REF_MAX + 1];
 
 	switch (attr) {
@@ -178,10 +195,12 @@ void mms_rcb_value(const struct zelos_mms_core *mms, struct mms_enc *e, uint8_t 
 		mms_bool(e, MMS_BOOL, false);
 		break;
 	case MMS_ENTRY_ID:
-		entry_id(e, st->ring->last);
+		en = named_entry(st);
+		entry_id(e, en != NULL ? en->id : 0);
 		break;
 	case MMS_TIME_OF_ENTRY:
-		binary_time(e, st->ring->time);
+		en = named_entry(st);
+		binary_time(e, en != NULL ? en->time : 0);
 		break;
 	case MMS_RESV_TMS:
 		mms_int(e, MMS_INTEGER, st->resv_tms);
@@ -415,7 +434,6 @@ static void emit(struct zelos_mms_core *mms, uint8_t r, const struct zelos_mms_e
 	ring->head = (uint8_t)((ring->head + 1) % ZELOS_MMS_ENTRIES);
 	ring->count++;
 	ring->unsent++;
-	ring->time = en->time;
 }
 
 /* The changes waiting on BufTm, as one report. */
